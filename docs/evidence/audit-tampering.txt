@@ -1,0 +1,14 @@
+$ npm run verify
+OK
+8 entries checked
+head 8:85a7bd11ba0c998ed758006d7ced3d492ec9c6f87d5ae2ec197b457702df913c
+exit code 0
+
+# With the server stopped, someone edits one row directly in the database file:
+DROP TRIGGER audit_no_update; UPDATE audit SET actor = 'robin' WHERE seq = 5;
+
+$ npm run verify
+BROKEN: Entry 5 was changed after it was written.
+4 entries checked
+head 4:add4d9e6051c87b8db15d33eda573368491fea8ad815d029643a28769ddb34cb
+exit code 1
