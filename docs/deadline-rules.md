@@ -29,7 +29,8 @@ Paragraph 161 confirms the move to the next working day.
 
 - An extended deadline is three months from receipt. It is not two months added to the first deadline. A request of 31 January is due on 28 February, and on 30 April if extended (before any weekend rule).
 - The move to the next working day can be switched off. Only Saturdays, Sundays and the public holidays you enter count. A holiday you forget gives an earlier date, never a later one.
-- The extension notice must be dated no later than the first deadline.
+- An extension needs a recorded extension notice that was sent no later than the first deadline.
+- Article 12(4) says "without delay and at the latest within one month of receipt of the request" and mentions no extension. A case closed as _Refused_ or _Identity not confirmed_ is therefore measured against the first deadline, even if it was extended. A partial refusal closed as _Partly fulfilled_ is measured against the extended one, so tell people about the refused part within the first month.
 - Paragraph 159 accepts that the period may be suspended while the controller waits for proof of identity, if it asked without undue delay. dsar-desk does not pause the clock. The date it shows is therefore the earlier, safer one.
 
 The guidelines are about the right of access. Article 12(3) covers Articles 15 to 22, so the same calculation is used for all of them.
@@ -52,9 +53,10 @@ The guidelines are about the right of access. Article 12(3) covers Articles 15 t
 
 - The day of receipt is not counted: 1 January plus 45 days is 15 February. California Civil Code [section 10](https://california.public.law/codes/civil_code_section_10) computes periods "by excluding the first day and including the last, unless the last day is a holiday, and then it is also excluded". If you read "will begin on the day" as counting that day, set the limit to 44 days in the settings.
 - The deadline is not moved for weekends and holidays, although section 10 has a rule for holidays. The date shown is the earlier, safer one.
-- Business days are Monday to Friday without the holidays you enter. We did not find a definition in the sections we read, so this is an assumption.
+- **Assumption: Saturdays count as business days** for the confirmation of receipt. Section 7021 does not define the term. California Civil Code [section 9](https://california.public.law/codes/civil_code_section_9) says "All other days than those mentioned in Section 7 are business days for all purposes", with exceptions for acts performed by banks. [Section 7](https://california.public.law/codes/civil_code_section_7) mentions "every Sunday and such other days as are specified or provided for as holidays in the Government Code", which are listed in [Government Code section 6700](https://california.public.law/codes/government_code_section_6700). Saturdays are not among them. Whether section 9 governs this regulation is a legal question. Counting Saturdays gives the earlier date, so it is the default. You can switch it off in the settings.
+- CCPA holidays are a separate list, empty at first. A forgotten holiday gives an earlier date, and a European holiday never lengthens a Californian limit.
 - Requests to opt out of sale or sharing must be handled within 15 business days ([section 7026](https://www.law.cornell.edu/regulations/california/11-CCR-7026)). They are not supported.
 
 ## Retention
 
-The default of 24 months comes from title 11, [section 7101(a)](https://www.law.cornell.edu/regulations/california/11-CCR-7101), which requires records of consumer requests and responses for at least 24 months. The GDPR sets no number. Choose a period you can justify.
+The default of 24 months comes from title 11, [section 7101(a)](https://www.law.cornell.edu/regulations/california/11-CCR-7101), which requires records of consumer requests and responses for at least 24 months. Section 7101(b) includes "the basis for the denial of the request" in such a record. The purge erases the closing note, where that basis is written, so the settings and retention pages warn you if the period is under 24 months while there are CCPA cases. The GDPR sets no number. Choose a period you can justify.

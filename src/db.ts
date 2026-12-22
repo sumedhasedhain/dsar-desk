@@ -4,7 +4,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 export type Db = DatabaseSync;
 
 /** Applied in order; the index + 1 of the last one is stored in PRAGMA user_version. */
-const MIGRATIONS = ['001-initial.sql'];
+const MIGRATIONS = ['001-initial.sql', '002-message-kinds.sql'];
 
 /** A mistake the person at the keyboard can correct. The message is shown to them. */
 export class UserError extends Error {
@@ -17,8 +17,10 @@ export class UserError extends Error {
 
 export function openDb(path: string): Db {
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout: 5000 });
-  // secure_delete overwrites purged personal data instead of only unlinking its pages.
-  db.exec('PRAGMA secure_delete = ON');
+  // One file and no lasting side files, also if another tool had switched the database to WAL.
+  // VACUUM works in a temporary database, which is kept in memory instead of a temporary file.
+  // secure_delete overwrites deleted rows at once. The purge needs VACUUM as well: see there.
+  db.exec('PRAGMA journal_mode = DELETE; PRAGMA temp_store = MEMORY; PRAGMA secure_delete = ON');
   migrate(db);
   return db;
 }

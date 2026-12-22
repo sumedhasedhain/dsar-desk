@@ -34,7 +34,7 @@ The terminal prints an address and a setup code. Open the address, enter the cod
 2. **Receive requests.** Send people to `/`, the public form. Enter requests from email, letter or telephone under _Register a request_, with the day they reached you.
 3. **Confirm the identity.** Tasks can be completed only after that.
 4. **Work through the checklist**, add notes, and write to the requester from a template. dsar-desk does not send email: copy the text, send it, and record it as sent.
-5. **Close the case.** _Fulfilled_ needs a finished checklist. Every outcome except _Withdrawn_ needs at least one recorded message.
+5. **Close the case.** _Fulfilled_ needs a finished checklist. Every outcome except _Withdrawn_ needs a message that you recorded as the final answer; a confirmation of receipt does not count. Whether the case was on time depends on the day that answer was sent.
 6. **Purge** old cases under Retention, or run `npm run purge` on a schedule.
 
 ![One case: the clock, the request, the checklist, messages, notes and the trail](docs/screenshots/case.png)
@@ -47,13 +47,14 @@ The terminal prints an address and a setup code. Open the address, enter the cod
 
 ### Deadlines
 
-|                    | GDPR                                                | CCPA/CPRA                |
-| ------------------ | --------------------------------------------------- | ------------------------ |
-| Answer             | One month from receipt                              | 45 calendar days         |
-| With an extension  | Three months from receipt                           | 90 calendar days         |
-| Extension notice   | Within the first month, with the reason             | Within the first 45 days |
-| Confirm receipt    | No fixed limit                                      | 10 business days         |
-| Weekend or holiday | Moves to the next working day (can be switched off) | Never moves              |
+|                    | GDPR                                                | CCPA/CPRA                            |
+| ------------------ | --------------------------------------------------- | ------------------------------------ |
+| Answer             | One month from receipt                              | 45 calendar days                     |
+| With an extension  | Three months from receipt                           | 90 calendar days                     |
+| Refusal            | One month, also after an extension                  | As for an answer                     |
+| Extension notice   | Within the first month, with the reason             | Within the first 45 days             |
+| Confirm receipt    | No fixed limit                                      | 10 business days, Saturdays included |
+| Weekend or holiday | Moves to the next working day (can be switched off) | Never moves                          |
 
 [docs/deadline-rules.md](docs/deadline-rules.md) quotes the text behind each rule. In the settings you can make a limit stricter but not longer. **This is not legal advice.**
 
@@ -67,7 +68,7 @@ BROKEN: Entry 5 was changed after it was written.
 4 entries checked
 ```
 
-That is [real output](docs/evidence/audit-tampering.txt). Someone who can write to the database file could also recompute the whole chain. To detect that, keep the `head` line that `verify` prints somewhere else, and check against it later:
+That is [real output](docs/evidence/audit-tampering.txt). `verify` alone has a limit: someone who can write to the database file can recompute the whole chain, or simply cut off the newest entries and lower SQLite's counter to match. To detect both, keep the `head` line that `verify` prints somewhere else, and check against it later:
 
 ```sh
 npm run verify -- --anchor 8:85a7bd11ba0c998ed758006d7ced3d492ec9c6f87d5ae2ec197b457702df913c
@@ -93,7 +94,8 @@ The server renders plain HTML forms, and there is no JavaScript in the browser. 
 - It does not send email or remind anyone of a deadline.
 - Requests to opt out of sale or to limit use under the CCPA have a different deadline and are not handled. Neither are UK GDPR or other laws.
 - The clock never pauses, although the EDPB accepts a pause while you wait for proof of identity.
-- The hash chain covers the audit log, not the text of notes and messages.
+- The hash chain covers the audit log only. Case fields such as deadlines and outcome, notes and messages are outside it.
+- The desk knows what staff record, not what was really sent or whether a refusal gives its reasons.
 - There is no file upload, two-factor sign-in, single sign-on or API.
 
 ## Alternatives
@@ -102,7 +104,7 @@ I read these project pages in December 2026. Their features may have changed.
 
 - [PrivTrace](https://github.com/PrivTrace/PrivTrace) is the closest: an open-source request inbox with a form, encryption of personal data and audit logging. Its README does not mention deadlines, checklists or a way to verify the log. It encrypts fields, which dsar-desk does not.
 - [laravel-gdpr-dsar](https://packagist.org/packages/jeffersongoncalves/laravel-gdpr-dsar) adds requests, the one-month deadline, export and erasure to a Laravel application. Choose it if your data lives in one.
-- [dsar-warden](https://github.com/MrLouisWright/dsar-warden) assembles and checks the export for one person from files you have already pulled. It works well next to dsar-desk.
+- [dsar-warden](https://github.com/MrLouisWright/dsar-warden) assembles the export for one person from files you have already pulled. It also checks that identity was verified and that the one-month deadline, with an extension if any, is met. It works well next to dsar-desk.
 - [DSRHub](https://github.com/open-privacy/dsrhub) orchestrates requests across microservices, for engineering teams.
 - [Fides](https://github.com/ethyca/fides) is a larger privacy engineering platform with a privacy centre for requests. Its repository was archived in August 2026.
 - [PrivacyGuard](https://github.com/ericovirgy/privacyguard) records requests with a 30-day limit, next to a processing register and breach checks. Its README says that authentication still has to be added.

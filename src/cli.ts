@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { createApp } from './app.ts';
 import { verify } from './audit.ts';
 import { hasUsers } from './auth.ts';
-import { purge, purgeable } from './cases.ts';
+import { finishPurge, purge, purgeable } from './cases.ts';
 import { openDb, UserError, type Db } from './db.ts';
 import { seedDemo } from './demo.ts';
 
@@ -80,7 +80,9 @@ async function main(): Promise<void> {
   switch (positionals[0]) {
     case 'serve': {
       mkdirSync(dirname(file), { recursive: true });
-      return serve(openDb(file));
+      const db = openDb(file);
+      finishPurge(db);
+      return serve(db);
     }
     case 'demo': {
       const path = 'data/demo.db';

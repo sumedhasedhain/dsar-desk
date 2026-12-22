@@ -7,7 +7,8 @@ import * as auth from './auth.ts';
 import * as cases from './cases.ts';
 import { exportJson, exportZip } from './export.ts';
 import type { Markup } from './html.ts';
-import { loadSettings, saveSettings } from './settings.ts';
+import { loadSettings, saveSettings, settingsForm } from './settings.ts';
+import { line } from './text.ts';
 import * as views from './views.ts';
 
 export interface AppOptions {
@@ -50,6 +51,8 @@ interface Route {
   path: string;
   /** Required for every route, so forgetting it does not compile. */
   access: Access;
+  /** Counted before the body is read, so that even a rejected form costs an attempt. */
+  limit?: { by: auth.RateLimiter; what: string };
   run: (c: Context) => Reply | Promise<Reply>;
 }
 
@@ -135,10 +138,11 @@ export function createApp(options: AppOptions) {
     `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
   const signedOut = { 'set-cookie': cookie('', 0) };
 
-  const loginLimit = new auth.RateLimiter(20, 15 * MINUTE);
-  const intakeLimit = new auth.RateLimiter(5, 60 * MINUTE);
-  const limit = (limiter: auth.RateLimiter, c: Context, what: string) => {
-    const wait = limiter.take(auth.clientKey(c.ip), c.now);
+  const loginLimit = { by: new auth.RateLimiter(20, 15 * MINUTE), what: 'attempts' };
+  const formLimit = { by: new auth.RateLimiter(20, 60 * MINUTE), what: 'attempts' };
+  const requestLimit = { by: new auth.RateLimiter(5, 60 * MINUTE), what: 'requests' };
+  const count = ({ by, what }: NonNullable<Route['limit']>, c: Context) => {
+    const wait = by.take(auth.clientKey(c.ip), c.now);
     if (wait) {
       const minutes = Math.ceil(wait / 60);
       throw new UserError(
@@ -147,6 +151,8 @@ export function createApp(options: AppOptions) {
       );
     }
   };
+
+  const tooShort = () => cases.retentionTooShort(db, loadSettings(db));
 
   const routes: Route[] = [
     /* ----- public ----- */
@@ -160,13 +166,16 @@ export function createApp(options: AppOptions) {
       method: 'POST',
       path: '/request',
       access: ANYONE,
+      limit: formLimit,
       run: (c) =>
         orAgain(
           c,
           'Privacy request',
           (message) => views.intakePage(c.organisation, c.form, message),
           () => {
-            if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test((c.form.contact ?? '').trim())) {
+            // The parts between the dots cannot contain a dot, so there is one way to match only.
+            const address = line(c.form.contact, 'Email address', 254);
+            if (!/^[^\s@<>"]+@[^\s@<>".]+(?:\.[^\s@<>".]+)+$/.test(address)) {
               throw new UserError('Enter an email address such as name@example.org.');
             }
             const { regulation, type, requester, contact, details } = c.form;
@@ -176,7 +185,7 @@ export function createApp(options: AppOptions) {
               desk,
               'form',
               { ...input, receivedOn: cases.today(c) },
-              () => limit(intakeLimit, c, 'requests'),
+              () => count(requestLimit, c),
             );
             return page(c, 'Request received', views.receivedPage(created), 201);
           },
@@ -193,13 +202,13 @@ export function createApp(options: AppOptions) {
       method: 'POST',
       path: '/login',
       access: ANYONE,
+      limit: loginLimit,
       run: (c) =>
         orAgain(
           c,
           'Sign in',
           (message) => views.loginPage((c.form.name ?? '').slice(0, 40), message),
           async () => {
-            limit(loginLimit, c, 'sign-in attempts');
             const { name = '', password = '' } = c.form;
             const known = name.length <= 40 && password.length <= 200;
             const token = await auth.login(
@@ -226,6 +235,7 @@ export function createApp(options: AppOptions) {
       method: 'POST',
       path: '/setup',
       access: ANYONE,
+      limit: loginLimit,
       run: (c) =>
         orAgain(
           c,
@@ -233,21 +243,14 @@ export function createApp(options: AppOptions) {
           (message) => views.setupPage(c.form, message),
           async () => {
             if (auth.hasUsers(db)) throw new UserError('Setup has already been completed.', 403);
-            limit(loginLimit, c, 'setup attempts');
             if (!auth.sameSecret((c.form.code ?? '').trim(), options.setupCode)) {
               throw new UserError('The setup code is wrong. Copy it from the terminal.', 403);
             }
             const { name = '', password = '', organisation = '', timeZone = '' } = c.form;
             auth.requireUserName(name.trim());
             auth.requireStrongPassword(password);
-            const s = loadSettings(db);
             saveSettings(db, c.now, 'setup', {
-              gdprExtensionMonths: String(s.rules.gdprExtensionMonths),
-              gdprRoll: s.rules.gdprRoll ? '1' : '0',
-              ccpaDays: String(s.rules.ccpaDays),
-              ccpaExtensionDays: String(s.rules.ccpaExtensionDays),
-              ccpaAckDays: String(s.rules.ccpaAckDays),
-              retentionMonths: String(s.retentionMonths),
+              ...settingsForm(loadSettings(db)),
               organisation,
               timeZone,
             });
@@ -285,13 +288,13 @@ export function createApp(options: AppOptions) {
       method: 'POST',
       path: '/account',
       access: STAFF,
+      limit: loginLimit,
       run: (c) =>
         orAgain(
           c,
           'Your account',
           (message) => views.accountPage(c.viewer, message),
           async () => {
-            limit(loginLimit, c, 'password attempts');
             const { current = '', password = '' } = c.form;
             const { password_hash: stored } = one<{ password_hash: string }>(
               db,
@@ -408,7 +411,7 @@ export function createApp(options: AppOptions) {
       path: '/cases/:ref/extend',
       access: WORKERS,
       run: (c) => {
-        cases.extendDeadline(c, c.ref, c.form.reason, c.form.notifiedOn);
+        cases.extendDeadline(c, c.ref, c.form.reason);
         return toCase(c, 'extended');
       },
     },
@@ -451,6 +454,7 @@ export function createApp(options: AppOptions) {
         const wanted = c.query.get('template');
         const template = cases.listTemplates(db).find((t) => String(t.id) === wanted);
         const values = {
+          kind: template?.kind,
           subject: template && cases.fillTemplate(db, found, template.subject),
           body: template && cases.fillTemplate(db, found, template.body),
           sentOn: cases.today(c),
@@ -585,7 +589,7 @@ export function createApp(options: AppOptions) {
       method: 'GET',
       path: '/settings',
       access: ADMIN,
-      run: (c) => page(c, 'Settings', views.settingsPage(c.viewer, loadSettings(db))),
+      run: (c) => page(c, 'Settings', views.settingsPage(c.viewer, loadSettings(db), tooShort())),
     },
     {
       method: 'POST',
@@ -595,7 +599,7 @@ export function createApp(options: AppOptions) {
         orAgain(
           c,
           'Settings',
-          (message) => views.settingsPage(c.viewer, loadSettings(db), c.form, message),
+          (message) => views.settingsPage(c.viewer, loadSettings(db), tooShort(), c.form, message),
           () => {
             saveSettings(db, c.now, c.actor, c.form as Record<string, string>);
             return redirect('/settings?done=saved');
@@ -607,9 +611,13 @@ export function createApp(options: AppOptions) {
       path: '/retention',
       access: ADMIN,
       run: (c) => {
-        const { retentionMonths } = loadSettings(db);
-        const due = cases.purgeable(c);
-        return page(c, 'Retention', views.retentionPage(c.viewer, retentionMonths, due));
+        const state = {
+          months: loadSettings(db).retentionMonths,
+          tooShort: tooShort(),
+          unfinished: cases.purgeUnfinished(db),
+          due: cases.purgeable(c),
+        };
+        return page(c, 'Retention', views.retentionPage(c.viewer, state));
       },
     },
     {
@@ -713,6 +721,14 @@ export function createApp(options: AppOptions) {
           'This form was sent from another site, or a proxy changed the Host header.',
           403,
         );
+      }
+      if (route.limit) {
+        try {
+          count(route.limit, c);
+        } catch (error) {
+          if (!(error instanceof UserError)) throw error;
+          return problem('Too many attempts', error.message, error.status);
+        }
       }
       c.form = await readForm(req, session ? BODY_LIMIT_STAFF : BODY_LIMIT_PUBLIC);
       if (route.access !== ANYONE && !auth.sameSecret(c.form.csrf ?? '', viewer.csrf)) {

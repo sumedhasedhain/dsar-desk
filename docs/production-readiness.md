@@ -1,19 +1,19 @@
 # Production readiness
 
-Version 0.1 has automated tests but has not been used by a real organisation, and nobody outside the project has reviewed its security. Treat it as suitable for a trial.
+Version 0.1 has automated tests but has not been used by a real organisation, and it has had no professional security audit. Treat it as suitable for a trial.
 
 ## In place
 
-| Area           | State                                                                                                     |
-| -------------- | --------------------------------------------------------------------------------------------------------- |
-| Authorisation  | Declared per route; tested for each route and role                                                        |
-| Passwords      | scrypt with N = 2^17, r = 8, p = 1 and a random salt; at least 12 characters; no default account          |
-| Sessions       | Random token, stored only as a hash; HttpOnly, SameSite=Strict; ends after 1 hour idle or 12 hours        |
-| Forms          | CSRF token per session, and a check of the Origin and Sec-Fetch-Site headers                              |
-| Injection      | Escaping by default, bound SQL parameters, a content security policy without scripts                      |
-| Limits         | 5 requests per hour and 20 sign-in attempts per 15 minutes from one address; body and field sizes limited |
-| Sign-in        | Same message and same hashing work for unknown names                                                      |
-| Atomic changes | Each change and its audit entry share one transaction                                                     |
+| Area           | State                                                                                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Authorisation  | Declared per route; tested for each route and role                                                                                                       |
+| Passwords      | scrypt with N = 2^17, r = 8, p = 1 and a random salt; at least 12 characters; no default account                                                         |
+| Sessions       | Random token, stored only as a hash; HttpOnly, SameSite=Strict; ends after 1 hour idle or 12 hours                                                       |
+| Forms          | CSRF token per session, and a check of the Origin and Sec-Fetch-Site headers                                                                             |
+| Injection      | Escaping by default, bound SQL parameters, a content security policy without scripts                                                                     |
+| Limits         | 5 requests per hour from one address, 20 attempts per hour including rejected ones, and 20 sign-in attempts per 15 minutes; body and field sizes limited |
+| Sign-in        | Same message and same hashing work for unknown names                                                                                                     |
+| Atomic changes | Each change and its audit entry share one transaction                                                                                                    |
 
 ## Before you use it with real data
 
@@ -32,6 +32,8 @@ Version 0.1 has automated tests but has not been used by a real organisation, an
 - Rate limits are held in memory and start again with the process.
 - Staff user names stay in the audit log for good, because the log cannot be shortened.
 - Exported files are outside the control of the purge.
-- `secure_delete` cannot reach copies made by the file system, the disk or its snapshots.
+- A purge rewrites the database file, but cannot reach copies made by the file system, the disk or its snapshots, nor the disk blocks of SQLite's deleted journal. An encrypted disk covers these.
+- The purge needs free disk space and memory for a second copy of the database, and blocks the desk while it runs.
+- The desk cannot check that a message recorded as a final answer or extension notice really is one.
 - `node:sqlite` was still marked as not fully stable in Node 24. The npm scripts hide that warning.
 - One process only. Lists show 50 cases per page and there is no search.

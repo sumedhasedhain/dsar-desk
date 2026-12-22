@@ -15,8 +15,12 @@ export interface Rules {
   ccpaExtensionDays: number;
   /** Business days to confirm receipt. 11 CCR 7021(a) allows at most 10. */
   ccpaAckDays: number;
-  /** Public holidays observed by the organisation. */
+  /** Civ. Code 7 and 9 exclude Sundays and holidays, not Saturdays, from business days. */
+  ccpaSaturdays: boolean;
+  /** Public holidays for GDPR deadlines. */
   holidays: ReadonlySet<string>;
+  /** Holidays for the CCPA. Apart, or a holiday of one law would lengthen a limit of the other. */
+  ccpaHolidays: ReadonlySet<string>;
 }
 
 export const DEFAULT_RULES: Rules = {
@@ -25,7 +29,9 @@ export const DEFAULT_RULES: Rules = {
   ccpaDays: 45,
   ccpaExtensionDays: 45,
   ccpaAckDays: 10,
+  ccpaSaturdays: true,
   holidays: new Set(),
+  ccpaHolidays: new Set(),
 };
 
 export interface Deadlines {
@@ -56,9 +62,13 @@ export function addMonths(iso: string, months: number): string {
   return toIso(Date.UTC(d.getUTCFullYear(), target, Math.min(d.getUTCDate(), lastDay)));
 }
 
-export function isWorkingDay(iso: string, holidays: ReadonlySet<string>): boolean {
+export function isWorkingDay(
+  iso: string,
+  holidays: ReadonlySet<string>,
+  saturdays = false,
+): boolean {
   const weekday = new Date(toMs(iso)).getUTCDay();
-  return weekday !== 0 && weekday !== 6 && !holidays.has(iso);
+  return weekday !== 0 && (saturdays || weekday !== 6) && !holidays.has(iso);
 }
 
 function rollForward(iso: string, holidays: ReadonlySet<string>): string {
@@ -67,11 +77,16 @@ function rollForward(iso: string, holidays: ReadonlySet<string>): string {
   return day;
 }
 
-export function addWorkingDays(iso: string, count: number, holidays: ReadonlySet<string>): string {
+export function addWorkingDays(
+  iso: string,
+  count: number,
+  holidays: ReadonlySet<string>,
+  saturdays = false,
+): string {
   let day = iso;
   for (let left = count; left > 0;) {
     day = addDays(day, 1);
-    if (isWorkingDay(day, holidays)) left--;
+    if (isWorkingDay(day, holidays, saturdays)) left--;
   }
   return day;
 }
@@ -91,7 +106,7 @@ export function deadlines(regulation: Regulation, receivedOn: string, rules: Rul
   return {
     due: addDays(receivedOn, rules.ccpaDays),
     extendedDue: addDays(receivedOn, rules.ccpaDays + rules.ccpaExtensionDays),
-    ackDue: addWorkingDays(receivedOn, rules.ccpaAckDays, rules.holidays),
+    ackDue: addWorkingDays(receivedOn, rules.ccpaAckDays, rules.ccpaHolidays, rules.ccpaSaturdays),
   };
 }
 

@@ -99,13 +99,14 @@ test('from first-run setup and public intake to a closed, exported and verified 
     await page.getByRole('button', { name: 'Add note' }).click();
     await page.getByLabel('Write a message from a template').selectOption('Request completed');
     await page.getByRole('button', { name: 'Write' }).click();
-    await expect(page.getByLabel('Message')).toHaveValue(/Dear Imogen Vale/);
+    await expect(page.getByLabel('Message', { exact: true })).toHaveValue(/Dear Imogen Vale/);
+    await expect(page.getByLabel('What this message is')).toHaveValue('answer');
     await accessible(page);
     await page.getByRole('button', { name: 'Record as sent' }).click();
     await page.getByLabel('Outcome').selectOption('Fulfilled');
     await page.getByRole('button', { name: 'Close case' }).click();
     await expect(page.getByRole('status')).toHaveText('Case closed.');
-    await expect(page.getByText('Closed by the deadline')).toBeVisible();
+    await expect(page.getByText('Answer sent in time')).toBeVisible();
     await accessible(page);
     const download = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download ZIP' }).click();
@@ -151,6 +152,10 @@ test('every staff page is accessible and fits a 390 px screen', async ({ page })
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
       expect(overflow, `${path} at ${width}`).toBe(0);
+      // A number used as a condition would print a lone 0.
+      expect(await page.locator('main').innerText(), path).not.toMatch(
+        /^(0|false|null|undefined)$/m,
+      );
     }
   }
 });

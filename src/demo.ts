@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { createUser } from './auth.ts';
 import * as cases from './cases.ts';
 import { one, type Db } from './db.ts';
-import { loadSettings, NUMBER_FIELDS, saveSettings } from './settings.ts';
+import { loadSettings, saveSettings, settingsForm } from './settings.ts';
 
 const DAY = 86_400_000;
 
@@ -10,17 +10,9 @@ const DAY = 86_400_000;
 export async function seedDemo(db: Db, now: Date, password?: string): Promise<string> {
   const secret = password ?? randomBytes(12).toString('base64url');
   const start = new Date(now.getTime() - 70 * DAY);
-  const { rules, retentionMonths } = loadSettings(db);
   saveSettings(db, start, 'setup', {
+    ...settingsForm(loadSettings(db)),
     organisation: 'Fernbank Cycles (demo)',
-    timeZone: 'UTC',
-    gdprRoll: '1',
-    ...Object.fromEntries(
-      NUMBER_FIELDS.map(({ key }) => [
-        key,
-        String(key === 'retentionMonths' ? retentionMonths : rules[key]),
-      ]),
-    ),
   });
   for (const [name, role] of [
     ['morgan', 'admin'],
@@ -75,6 +67,7 @@ export async function seedDemo(db: Db, now: Date, password?: string): Promise<st
     const c = cases.getCase(db, ref);
     const t = cases.listTemplates(db).find((x) => x.name === name)!;
     cases.recordResponse(d, ref, {
+      kind: t.kind,
       subject: cases.fillTemplate(db, c, t.subject),
       body: cases
         .fillTemplate(db, c, t.body)
@@ -114,7 +107,7 @@ export async function seedDemo(db: Db, now: Date, password?: string): Promise<st
     at(20, 'ash', (d) => finish(d, ref(), ['', '2 guest orders exported.']));
     at(12, 'ash', (d) => {
       send(d, ref(), 'Extend the deadline');
-      cases.extendDeadline(d, ref(), 'Paper archive has to be searched by hand.', cases.today(d));
+      cases.extendDeadline(d, ref(), 'Paper archive has to be searched by hand.');
     });
   });
   open(26, 'gdpr', 'correct', 'Noor Halabi', 'My surname changed.', (ref) => {

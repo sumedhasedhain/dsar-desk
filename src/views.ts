@@ -1,9 +1,11 @@
 import { type AuditRow, type Verification } from './audit.ts';
 import { ROLES, type Role, type User } from './auth.ts';
 import {
+  answerDueOn,
   dueOn,
   humanDate,
   IDENTITY,
+  KINDS,
   OUTCOMES,
   PAGE_SIZE,
   PLACEHOLDERS,
@@ -216,19 +218,19 @@ interface Clock {
   words: string;
 }
 
+/** After closing, only the recorded answer says whether the deadline was met. */
 function clock(c: Case, today: string): Clock {
-  const due = dueOn(c);
-  if (c.closed_on) {
-    const late = c.closed_on > due;
-    return {
-      late,
-      soon: false,
-      words: late
-        ? `Closed ${plural(daysBetween(due, c.closed_on), 'day')} after the deadline`
-        : 'Closed by the deadline',
-    };
+  if (c.state === 'closed') {
+    if (c.answered_on === null) {
+      const words = c.outcome === 'withdrawn' ? 'Withdrawn' : 'Closed, no final answer recorded';
+      return { late: false, soon: false, words };
+    }
+    const days = daysBetween(answerDueOn(c, c.outcome), c.answered_on);
+    const words =
+      days > 0 ? `Answer sent ${plural(days, 'day')} after the deadline` : 'Answer sent in time';
+    return { late: days > 0, soon: false, words };
   }
-  const left = daysBetween(today, due);
+  const left = daysBetween(today, dueOn(c));
   if (left < 0) return { late: true, soon: false, words: `${plural(-left, 'day')} overdue` };
   return {
     late: false,
@@ -239,8 +241,8 @@ function clock(c: Case, today: string): Clock {
 
 /** The clock of a case as a ruler: received at the left, latest possible date at the right. */
 function rail(c: Case, today: string): Markup {
-  const due = dueOn(c);
-  const now = c.closed_on ?? today;
+  const due = c.state === 'closed' ? answerDueOn(c, c.outcome) : dueOn(c);
+  const now = c.answered_on ?? c.closed_on ?? today;
   const end = [addDays(c.extended_due_on, 2), now].sort().at(-1)!;
   const span = daysBetween(c.received_on, end);
   const x = (iso: string) => ((daysBetween(c.received_on, iso) / span) * 196 + 2).toFixed(1);
@@ -346,7 +348,11 @@ export function casePage(v: Viewer, d: CaseView): Markup {
   const t = clock(c, today);
   const base = `/cases/${c.ref}`;
   const working = canWork(v) && c.state !== 'closed';
-  const ackOpen = c.ack_due_on && !d.responses.length && c.state !== 'closed';
+  const ackOpen =
+    c.ack_due_on &&
+    c.state !== 'closed' &&
+    !d.responses.some((m) => m.kind === 'acknowledgement' || m.kind === 'answer');
+  const refusalEarlier = c.extended === 1 && c.regulation === 'gdpr' && c.state !== 'closed';
   return html`
 <div class="casehead">
   <p class="crumb"><a href="/cases">Register</a></p>
@@ -365,8 +371,10 @@ export function casePage(v: Viewer, d: CaseView): Markup {
           : c.state !== 'closed' &&
             html`<div><dt>If extended</dt><dd>${date(c.extended_due_on)}</dd></div>`
       }
+      ${c.answered_on && html`<div><dt>Answer sent</dt><dd>${date(c.answered_on)}</dd></div>`}
       ${c.closed_on && html`<div><dt>Closed</dt><dd>${date(c.closed_on)}, ${OUTCOMES[c.outcome!]}</dd></div>`}
     </dl>
+    ${refusalEarlier && html`<p class="hint">The extension does not cover a refusal: GDPR Article 12(4) asks you to tell the requester within one month of receipt, here by ${date(c.first_due_on)}.</p>`}
   </div>
 </div>
 ${c.purged_on && html`<p class="notice">Personal data, notes, messages and the checklist were erased on ${date(c.purged_on)}. What remains is the minimum needed to show that the request was handled.</p>`}
@@ -399,7 +407,7 @@ ${c.purged_on && html`<p class="notice">Personal data, notes, messages and the c
 <div class="side">
   ${working && nextStep(v, c)}
   ${working && assignment(v, d)}
-  ${working && !c.extended && c.extended_due_on > c.first_due_on && extension(v, c, today)}
+  ${working && !c.extended && c.extended_due_on > c.first_due_on && extension(v, d)}
   ${
     v.role === 'admin' &&
     c.state === 'closed' &&
@@ -448,7 +456,7 @@ function checklist(v: Viewer, { c, tasks }: CaseView, working: boolean): Markup 
 const messages = ({ c, responses, templates }: CaseView, working: boolean) => html`
   <section aria-labelledby="h-messages"><h2 id="h-messages">Messages to the requester</h2>
   ${responses.length === 0 && html`<p class="empty">Nothing recorded yet.</p>`}
-  ${responses.map((r) => html`<details><summary>${r.subject} <span class="sub">Sent ${date(r.sent_on)}, recorded by ${r.author}</span></summary><p class="pre letter">${r.body}</p></details>`)}
+  ${responses.map((r) => html`<details><summary>${r.subject} <span class="sub">${KINDS[r.kind]} · Sent ${date(r.sent_on)}, recorded by ${r.author}</span></summary><p class="pre letter">${r.body}</p></details>`)}
   ${
     working &&
     html`<form method="get" action="/cases/${c.ref}/respond" class="inline">${select('template', 'Write a message from a template', Object.fromEntries(templates.map((t) => [t.id, t.name])), undefined, { required: false, prompt: 'Blank message' })}<button class="quiet">Write</button></form>`
@@ -478,11 +486,19 @@ const assignment = (v: Viewer, { c, assignees }: CaseView) => html`
   ${form(v, `/cases/${c.ref}/assign`, html`<div class="inline">${select('user', 'Person', Object.fromEntries(assignees.map((u) => [u.id, u.name])), String(c.assignee_id ?? ''), { required: false, prompt: 'Nobody' })}<button class="quiet">Assign</button></div>`)}
   </section>`;
 
-const extension = (v: Viewer, c: Case, today: string) => html`
+const extension = (v: Viewer, { c, responses }: CaseView) => html`
   <section aria-labelledby="h-extend"><h2 id="h-extend">Extend the deadline</h2>
   <details><summary>Move it to ${humanDate(c.extended_due_on)}</summary>
   <p>Allowed once, when it is necessary, and only if the requester was told by ${date(c.first_due_on)} with the reason.</p>
-  ${form(v, `/cases/${c.ref}/extend`, html`${field('reason', 'Reason', '', { rows: 3, max: 1000 })}${field('notifiedOn', 'Date the requester was told', today, { type: 'date' })}<button class="quiet">Extend deadline</button>`)}
+  ${
+    responses.some((r) => r.kind === 'extension')
+      ? form(
+          v,
+          `/cases/${c.ref}/extend`,
+          html`${field('reason', 'Reason', '', { rows: 3, max: 1000 })}<button class="quiet">Extend deadline</button>`,
+        )
+      : html`<p>First send the extension notice and record it under Messages to the requester.</p>`
+  }
   </details></section>`;
 
 export const respondPage = (v: Viewer, c: Case, values: Values, error?: string) => html`
@@ -491,7 +507,7 @@ export const respondPage = (v: Viewer, c: Case, values: Values, error?: string) 
 <h1>Message to the requester</h1>
 <p>dsar-desk does not send email. Copy this text into your own mail program, send it to <strong>${c.contact ?? ''}</strong>, then record it here as evidence.</p>
 ${errorBox(error)}
-${form(v, `/cases/${c.ref}/respond`, html`${field('subject', 'Subject', values.subject, { max: 200 })}${field('body', 'Message', values.body, { rows: 16, max: 20000, hint: 'Replace every part in [square brackets].' })}${field('sentOn', 'Date sent', values.sentOn, { type: 'date' })}<button>Record as sent</button>`)}
+${form(v, `/cases/${c.ref}/respond`, html`${select('kind', 'What this message is', KINDS, values.kind, { prompt: 'Choose one' })}<p class="hint">A case can be closed only after a final answer, and extended only after an extension notice. The desk relies on what you choose here.</p>${field('subject', 'Subject', values.subject, { max: 200 })}${field('body', 'Message', values.body, { rows: 16, max: 20000, hint: 'Replace every part in [square brackets].' })}${field('sentOn', 'Date sent', values.sentOn, { type: 'date' })}<button>Record as sent</button>`)}
 </div>`;
 
 /* ---------- audit ---------- */
@@ -548,7 +564,7 @@ ${
     : html`<div class="verdict broken" role="alert"><p><strong>The chain is broken.</strong> ${check.problem} Compare the database with your last backup.</p>`
 }
 <p>Newest entry checked:</p><p class="hash">${check.head}</p>
-<p class="hint">Keep a copy of this line somewhere else, for example in a dated email. Someone who can write to the database file could rebuild the whole chain, and only a copy kept elsewhere shows that.</p></div>
+<p class="hint">Keep a copy of this line somewhere else, for example in a dated email. Someone who can write to the database file could rebuild the whole chain or cut off its end, and only a copy kept elsewhere shows that.</p></div>
 <table class="log"><caption class="sr">Audit entries, newest first</caption>
 <thead><tr><th scope="col">No.</th><th scope="col">What</th><th scope="col">Case</th><th scope="col">Who</th><th scope="col">When</th></tr></thead>
 <tbody>${rows.map((a) => html`<tr><td class="seq">${a.seq}</td><td>${describe(a)}</td><td>${a.case_ref && html`<a href="/cases/${a.case_ref}">${a.case_ref}</a>`}</td><td>${a.actor}</td><td>${stamp(a.at)}</td></tr>`)}</tbody></table>
@@ -563,7 +579,7 @@ const systemFields = (s: Partial<System>, id: string) => html`
 
 export const systemsPage = (v: Viewer, systems: System[]) => html`
 <h1>Systems</h1>
-<p class="intro">Every place where you keep personal data. Each new case gets one task per system in use. Changes here do not alter the checklists of existing cases.</p>
+<p class="intro">Every place where you keep personal data. Each new case gets one task per system in use. Changes here do not alter the checklists of existing cases. The names go into the audit log for good, so do not use the name of a person.</p>
 ${systems.length === 0 && html`<p class="empty">No systems yet. Without them a case cannot be closed as fulfilled.</p>`}
 <div class="columns even">
 <div>${systems.map((s) => html`<details class="item"><summary>${s.name} <span class="sub">${s.owner}${!s.active && ' · not in use'}</span></summary>${form(v, `/systems/${s.id}`, html`${systemFields(s, String(s.id))}<label class="radio"><input type="checkbox" name="active" value="1"${flag('checked', s.active === 1)}> <span>In use</span></label><button class="quiet">Save</button>`, s.name)}</details>`)}</div>
@@ -572,12 +588,13 @@ ${systems.length === 0 && html`<p class="empty">No systems yet. Without them a c
 
 const templateFields = (t: Partial<Template>, id: string) => html`
   ${field('name', 'Name', t.name, { max: 100, id: `name-${id}` })}
+  ${select('kind', 'What this message is', KINDS, t.kind, { prompt: 'Choose one', id: `kind-${id}` })}
   ${field('subject', 'Subject', t.subject, { max: 200, id: `subject-${id}` })}
   ${field('body', 'Text', t.body, { rows: 10, max: 10000, id: `body-${id}` })}`;
 
 export const templatesPage = (v: Viewer, templates: Template[]) => html`
 <h1>Templates</h1>
-<p class="intro">Starting points for messages. Have them checked by someone who knows your legal position. Placeholders you can use: ${PLACEHOLDERS.map((p, i) => html`${i > 0 && ', '}<code>{{${p}}}</code>`)}.</p>
+<p class="intro">Starting points for messages. Have them checked by someone who knows your legal position. Their names go into the audit log for good, so do not use the name of a person. Placeholders you can use: ${PLACEHOLDERS.map((p, i) => html`${i > 0 && ', '}<code>{{${p}}}</code>`)}.</p>
 <div class="columns even">
 <div>${templates.map((t) => html`<details class="item"><summary>${t.name}</summary>${form(v, `/templates/${t.id}`, html`${templateFields(t, String(t.id))}<button class="quiet">Save</button>`, t.name)}</details>`)}</div>
 <section aria-labelledby="h-add"><h2 id="h-add">Add a template</h2>${form(v, '/templates', html`${templateFields({}, 'new')}<button>Add template</button>`)}</section>
@@ -604,12 +621,23 @@ export const usersPage = (v: Viewer, users: User[]) => html`
 <section aria-labelledby="h-add"><h2 id="h-add">Add a person</h2>${form(v, '/users', html`${field('name', 'User name', '', { max: 40, autocomplete: 'off' })}${select('role', 'Role', roleChoices, 'handler')}${field('password', 'Password', '', { type: 'password', autocomplete: 'new-password', max: 200, hint: 'At least 12 characters. They can change it under their name.' })}<button>Add person</button>`)}</section>
 </div>`;
 
-export function settingsPage(v: Viewer, s: Settings, values?: Values, error?: string): Markup {
+const retentionWarning = (tooShort: boolean) =>
+  tooShort &&
+  html`<p class="notice"><strong>Your retention period is under 24 months and you have CCPA cases.</strong> California Code of Regulations, title 11, section 7101 requires records of requests and responses for at least 24 months. A purge also erases the closing note with the ground of a refusal.</p>`;
+
+export function settingsPage(
+  v: Viewer,
+  s: Settings,
+  tooShort: boolean,
+  values?: Values,
+  error?: string,
+): Markup {
   const number = (key: (typeof NUMBER_FIELDS)[number]['key']) =>
     key === 'retentionMonths' ? s.retentionMonths : s.rules[key];
   return html`
 <div class="narrow">
 <h1>Settings</h1>
+${retentionWarning(tooShort)}
 ${errorBox(error)}
 ${form(
   v,
@@ -621,23 +649,37 @@ ${form(
   <p>The law sets the maximum. You can make a limit stricter here, never longer. A GDPR answer is always due one month after receipt. Changes apply to new cases. This is not legal advice.</p>
   ${NUMBER_FIELDS.map((f) => field(f.key, f.label, values?.[f.key] ?? String(number(f.key)), { type: 'number', hint: `From ${f.min} to ${f.max}.` }))}
   <label class="radio"><input type="checkbox" name="gdprRoll" value="1"${flag('checked', values ? values.gdprRoll === '1' : s.rules.gdprRoll)}> <span>When a GDPR deadline falls on a weekend or public holiday, move it to the next working day</span></label>
-  ${field('holidays', 'Public holidays', values?.holidays ?? [...s.rules.holidays].join('\n'), { rows: 6, required: false, hint: 'One date per line, such as 2026-12-25. A missing holiday gives an earlier deadline, never a later one.' })}
+  ${field('holidays', 'Public holidays for the GDPR', values?.holidays ?? [...s.rules.holidays].join('\n'), { rows: 5, required: false, hint: 'One date per line, such as 2026-12-25. A missing holiday gives an earlier deadline, never a later one.' })}
+  <label class="radio"><input type="checkbox" name="ccpaSaturdays" value="1"${flag('checked', values ? values.ccpaSaturdays === '1' : s.rules.ccpaSaturdays)}> <span>Count Saturdays as business days for the CCPA confirmation of receipt <small>California Civil Code sections 7 and 9 exclude Sundays and holidays, not Saturdays. Without this the date is later.</small></span></label>
+  ${field('ccpaHolidays', 'Holidays for the CCPA', values?.ccpaHolidays ?? [...s.rules.ccpaHolidays].join('\n'), { rows: 5, required: false, hint: 'Used only for the confirmation of receipt. One date per line.' })}
   <button>Save settings</button>`,
 )}
 </div>`;
 }
 
-export const retentionPage = (v: Viewer, months: number, due: Purgeable[]) => html`
+export interface RetentionView {
+  months: number;
+  tooShort: boolean;
+  unfinished: boolean;
+  due: Purgeable[];
+}
+
+export const retentionPage = (
+  v: Viewer,
+  { months, tooShort, unfinished, due }: RetentionView,
+) => html`
 <div class="narrow">
 <h1>Retention</h1>
-<p>Closed cases keep their personal data for ${plural(months, 'month')}. You can change that under <a href="/settings">Settings</a>. A purge erases names, contact details, notes, messages and checklists. It keeps the reference, the law, the kind of request, the dates, the outcome and the audit entries.</p>
+${retentionWarning(tooShort)}
+<p>Closed cases keep their personal data for ${plural(months, 'month')}. You can change that under <a href="/settings">Settings</a>. A purge erases names, contact details, notes, messages and checklists, and rewrites the database file. It keeps the reference, the law, the kind of request, the dates, the outcome and the audit entries.</p>
+${unfinished && html`<p class="alert" role="alert">The last purge could not rewrite the database file, which may still contain traces of erased data. Run it again.</p>`}
+${due.length === 0 && !unfinished && html`<p class="empty">No closed case is old enough to purge.</p>`}
 ${
-  due.length === 0
-    ? html`<p class="empty">No closed case is old enough to purge.</p>`
-    : html`<h2>${plural(due.length, 'case')} ready to purge</h2>
-<ul class="plain">${due.map((c) => html`<li><a href="/cases/${c.ref}">${c.ref}</a> closed ${date(c.closed_on!)}</li>`)}</ul>
-${form(v, '/retention', html`<label class="radio"><input type="checkbox" name="confirm" value="1" required> <span>I understand that this cannot be undone</span></label><button class="danger">Erase personal data</button>`)}`
+  due.length > 0 &&
+  html`<h2>${plural(due.length, 'case')} ready to purge</h2>
+<ul class="plain">${due.map((c) => html`<li><a href="/cases/${c.ref}">${c.ref}</a> closed ${date(c.closed_on!)}</li>`)}</ul>`
 }
+${(due.length > 0 || unfinished) && form(v, '/retention', html`<label class="radio"><input type="checkbox" name="confirm" value="1" required> <span>I understand that this cannot be undone</span></label><button class="danger">Erase personal data</button>`)}
 <p class="hint">Backups made before a purge still contain the data. Delete them on the same schedule.</p>
 </div>`;
 

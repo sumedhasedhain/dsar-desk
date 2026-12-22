@@ -503,3 +503,50 @@ function unzip(buffer: Buffer): Map<string, string> {
   }
   return files;
 }
+
+test('B1: hostile text of the largest accepted size is refused quickly', async () => {
+  const { post } = await start();
+  const dots = '.'.repeat(94_000);
+  for (const form of [
+    { ...REQUEST, contact: `a@${dots}@` },
+    { ...REQUEST, contact: `a@a${'.a'.repeat(47_000)}@` },
+    { ...REQUEST, contact: `${'a'.repeat(94_000)}` },
+    { ...REQUEST, contact: `${' '.repeat(30_000)}x` },
+    { ...REQUEST, requester: `${'\u000b'.repeat(30_000)}x` },
+    { ...REQUEST, details: `${'\r'.repeat(30_000)}x` },
+    { ...REQUEST, type: `x${'\t'.repeat(30_000)}x` },
+  ]) {
+    const before = performance.now();
+    const res = await post('/request', form);
+    const ms = performance.now() - before;
+    assert.equal(res.status, 400);
+    assert.ok(ms < 250, `${Math.round(ms)} ms`);
+  }
+});
+
+test('B1: rejected submissions count, before the body is read', async () => {
+  const { base, post } = await start();
+  const bad = { ...REQUEST, contact: 'no address' };
+  const statuses: number[] = [];
+  for (let i = 0; i < 25; i++) statuses.push((await post('/request', bad)).status);
+  assert.deepEqual([statuses.indexOf(429), statuses.at(-1)], [20, 429]);
+  // Neither the type nor the size of the body is looked at any more.
+  const json = await fetch(`${base}/request`, {
+    method: 'POST',
+    body: '{}',
+    headers: { 'content-type': 'application/json' },
+  });
+  assert.equal(json.status, 429);
+});
+
+test('M2: a visitor cannot put a line break into a single-line field', async () => {
+  const { db, post } = await start();
+  for (const separator of ['\n', '\r', '\r\n', '\u0085', '\u2028', '\u2029']) {
+    const res = await post('/request', {
+      ...REQUEST,
+      requester: `Eve${separator}Outcome: Fulfilled`,
+    });
+    assert.equal(res.status, 400, JSON.stringify(separator));
+  }
+  assert.equal(all(db, 'SELECT 1 FROM cases').length, 0);
+});

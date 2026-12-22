@@ -53,7 +53,7 @@ test('CCPA: 45 calendar days, 90 with the extension, never moved', () => {
 });
 
 test('CCPA: receipt is confirmed within 10 business days', () => {
-  assert.equal(deadlines('ccpa', '2026-03-06', DEFAULT_RULES).ackDue, '2026-03-20');
+  assert.equal(deadlines('ccpa', '2026-03-06', DEFAULT_RULES).ackDue, '2026-03-18');
   assert.equal(addWorkingDays('2026-03-07', 10, new Set()), '2026-03-20'); // Received on Saturday.
   assert.equal(
     addWorkingDays('2026-12-18', 10, new Set(['2026-12-25', '2027-01-01'])),
@@ -82,4 +82,18 @@ test('dates are validated and read on the calendar of the organisation', () => {
   const at = new Date('2026-03-05T23:30:00Z');
   assert.equal(dateIn('Europe/Berlin', at), '2026-03-06');
   assert.equal(dateIn('America/Los_Angeles', at), '2026-03-05');
+});
+
+test('CCPA: Saturdays are business days under Civil Code sections 7 and 9, unless switched off', () => {
+  assert.equal(deadlines('ccpa', '2024-01-16', DEFAULT_RULES).ackDue, '2024-01-27');
+  const rules = { ...DEFAULT_RULES, ccpaSaturdays: false };
+  assert.equal(deadlines('ccpa', '2024-01-16', rules).ackDue, '2024-01-30');
+});
+
+test('holidays of one law do not move the dates of the other', () => {
+  const european = { ...DEFAULT_RULES, holidays: new Set(['2024-01-18']) };
+  assert.equal(deadlines('ccpa', '2024-01-16', european).ackDue, '2024-01-27');
+  const californian = { ...DEFAULT_RULES, ccpaHolidays: new Set(['2024-01-18', '2026-09-30']) };
+  assert.equal(deadlines('ccpa', '2024-01-16', californian).ackDue, '2024-01-29');
+  assert.equal(deadlines('gdpr', '2026-08-31', californian).due, '2026-09-30');
 });

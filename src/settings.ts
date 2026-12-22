@@ -1,5 +1,6 @@
 import { append } from './audit.ts';
 import { all, run, tx, UserError, type Db } from './db.ts';
+import { line } from './text.ts';
 import { dateIn, DEFAULT_RULES, isIsoDate, type Rules } from './deadlines.ts';
 
 export interface Settings {
@@ -33,6 +34,7 @@ export const NUMBER_FIELDS = [
 export function loadSettings(db: Db): Settings {
   const rows = all<{ key: string; value: string }>(db, 'SELECT key, value FROM settings');
   const map = new Map(rows.map((r) => [r.key, r.value]));
+  const days = (key: string) => new Set((map.get(key) ?? '').split('\n').filter(Boolean));
   const num = (key: string, fallback: number) => Number(map.get(key) ?? fallback);
   return {
     organisation: map.get('organisation') ?? DEFAULTS.organisation,
@@ -44,7 +46,9 @@ export function loadSettings(db: Db): Settings {
       ccpaDays: num('ccpaDays', DEFAULT_RULES.ccpaDays),
       ccpaExtensionDays: num('ccpaExtensionDays', DEFAULT_RULES.ccpaExtensionDays),
       ccpaAckDays: num('ccpaAckDays', DEFAULT_RULES.ccpaAckDays),
-      holidays: new Set((map.get('holidays') ?? '').split('\n').filter(Boolean)),
+      ccpaSaturdays: (map.get('ccpaSaturdays') ?? '1') === '1',
+      holidays: days('holidays'),
+      ccpaHolidays: days('ccpaHolidays'),
     },
   };
 }
@@ -54,38 +58,27 @@ export type SettingsInput = Record<string, string>;
 export function saveSettings(db: Db, now: Date, actor: string, input: SettingsInput): void {
   const values: Record<string, string> = {};
 
-  const organisation = (input.organisation ?? '').trim();
-  if (!organisation || organisation.length > 120) {
-    throw new UserError('Enter the name of your organisation, up to 120 characters.');
-  }
-  values.organisation = organisation;
+  values.organisation = line(input.organisation, 'Name of your organisation', 120);
 
-  const timeZone = (input.timeZone ?? '').trim();
+  const timeZone = line(input.timeZone, 'Time zone', 60);
   try {
-    dateIn(timeZone || 'missing', now);
+    dateIn(timeZone, now);
   } catch {
     throw new UserError('Enter a time zone such as Europe/Dublin or America/Los_Angeles.');
   }
   values.timeZone = timeZone;
 
   for (const { key, label, min, max } of NUMBER_FIELDS) {
-    const raw = (input[key] ?? '').trim();
+    const raw = (input[key] ?? '').slice(0, 10).trim();
     if (!/^\d{1,3}$/.test(raw) || Number(raw) < min || Number(raw) > max) {
       throw new UserError(`${label}: enter a whole number from ${min} to ${max}.`);
     }
     values[key] = String(Number(raw));
   }
   values.gdprRoll = input.gdprRoll === '1' ? '1' : '0';
-
-  const holidays = (input.holidays ?? '').split(/\s+/).filter(Boolean);
-  if (holidays.length > 400) throw new UserError('Enter at most 400 public holidays.');
-  const wrong = holidays.find((day) => !isIsoDate(day));
-  if (wrong) {
-    throw new UserError(
-      `Public holidays: “${wrong.slice(0, 20)}” is not a date. Write each one as 2026-12-25.`,
-    );
-  }
-  values.holidays = [...new Set(holidays)].sort().join('\n');
+  values.ccpaSaturdays = input.ccpaSaturdays === '1' ? '1' : '0';
+  values.holidays = holidayList(input.holidays, 'Public holidays for the GDPR');
+  values.ccpaHolidays = holidayList(input.ccpaHolidays, 'Holidays for the CCPA');
 
   tx(db, () => {
     const before = new Map(
@@ -114,4 +107,37 @@ export function saveSettings(db: Db, now: Date, actor: string, input: SettingsIn
       );
     }
   });
+}
+
+function holidayList(typed: string | undefined, label: string): string {
+  const value = typed ?? '';
+  const tooMany = () => new UserError(`${label}: enter at most 400 days.`);
+  if (value.length > 10_000) throw tooMany();
+  const days = value.split(/\s+/).filter(Boolean);
+  if (days.length > 400) throw tooMany();
+  const wrong = days.find((day) => !isIsoDate(day));
+  if (wrong) {
+    throw new UserError(
+      `${label}: “${wrong.slice(0, 20)}” is not a date. Write each one as 2026-12-25.`,
+    );
+  }
+  return [...new Set(days)].sort().join('\n');
+}
+
+/** The current settings in the shape of the form. */
+export function settingsForm({ rules, ...s }: Settings): SettingsInput {
+  return {
+    organisation: s.organisation,
+    timeZone: s.timeZone,
+    ...Object.fromEntries(
+      NUMBER_FIELDS.map(({ key }) => [
+        key,
+        String(key === 'retentionMonths' ? s.retentionMonths : rules[key]),
+      ]),
+    ),
+    gdprRoll: rules.gdprRoll ? '1' : '0',
+    ccpaSaturdays: rules.ccpaSaturdays ? '1' : '0',
+    holidays: [...rules.holidays].join('\n'),
+    ccpaHolidays: [...rules.ccpaHolidays].join('\n'),
+  };
 }

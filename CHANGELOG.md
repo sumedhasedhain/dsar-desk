@@ -9,5 +9,6 @@ First version.
 - Roles: admin, handler, viewer
 - Case states, identity check, checklist from a system inventory, notes, message templates
 - Hash-chained audit log with a verify command and anchors
+- Messages marked as confirmation, question, extension notice or final answer; closing and extending depend on them
 - Case export as JSON or ZIP
-- Retention purge
+- Retention purge that rewrites the database file

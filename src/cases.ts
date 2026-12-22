@@ -2,7 +2,8 @@ import { randomInt } from 'node:crypto';
 import { append, type AuditDetail } from './audit.ts';
 import { all, one, run, tx, UserError, type Db } from './db.ts';
 import { addMonths, dateIn, deadlines, isIsoDate, type Regulation } from './deadlines.ts';
-import { loadSettings } from './settings.ts';
+import { loadSettings, type Settings } from './settings.ts';
+import { line, oneLine, text } from './text.ts';
 
 export const REGULATIONS: Record<Regulation, string> = { gdpr: 'GDPR', ccpa: 'CCPA/CPRA' };
 
@@ -51,6 +52,15 @@ export const OUTCOMES = {
 } as const;
 export type Outcome = keyof typeof OUTCOMES;
 
+export const KINDS = {
+  acknowledgement: 'Confirmation of receipt',
+  question: 'Question or identity check',
+  extension: 'Extension notice, with the reason',
+  answer: 'Final answer: the result, or a refusal with its reasons',
+  other: 'Something else',
+} as const;
+export type Kind = keyof typeof KINDS;
+
 export const TASK_STATUS = { open: 'To do', done: 'Done', no_data: 'No data held' } as const;
 export type TaskStatus = keyof typeof TASK_STATUS;
 
@@ -77,6 +87,8 @@ export interface Case {
   details: string | null;
   extension_reason: string | null;
   closing_note: string | null;
+  answered_on: string | null;
+  reopened_after: number;
 }
 
 export interface Task {
@@ -97,6 +109,7 @@ export interface Note {
 }
 
 export interface Response extends Note {
+  kind: Kind;
   sent_on: string;
   subject: string;
 }
@@ -109,23 +122,19 @@ export interface Desk {
 }
 
 export const dueOn = (c: Case) => (c.extended ? c.extended_due_on : c.first_due_on);
+/**
+ * The last day for an answer with this outcome. GDPR Art. 12(4) gives one month from receipt for
+ * saying that no action is taken, and mentions no extension.
+ */
+export const answerDueOn = (c: Case, outcome: Outcome | null) =>
+  c.regulation === 'gdpr' && (outcome === 'refused' || outcome === 'unverified')
+    ? c.first_due_on
+    : dueOn(c);
+
 export const today = (d: Desk) => dateIn(loadSettings(d.db).timeZone, d.now);
 
 const log = (d: Desk, action: string, ref: string | null, detail?: AuditDetail) =>
   append(d.db, d.now, d.actor, action, ref, detail);
-
-export function text(value: string | undefined, label: string, max: number, required = true) {
-  const clean = (value ?? '').replace(/\r\n?/g, '\n').trim();
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(clean)) {
-    throw new UserError(`${label} contains characters that cannot be stored. Type it again.`);
-  }
-  if (required && !clean) throw new UserError(`${label} is empty. Fill it in.`);
-  if (clean.length > max) {
-    throw new UserError(`${label} is too long: use at most ${max} characters.`);
-  }
-  return clean;
-}
 
 function choice<K extends string>(
   options: Record<K, string>,
@@ -214,8 +223,8 @@ function checkIntake(d: Desk, input: Intake) {
   return {
     regulation,
     type,
-    requester: text(input.requester, 'Name', 200),
-    contact: text(input.contact, 'Contact', 300),
+    requester: line(input.requester, 'Name', 200),
+    contact: line(input.contact, 'Contact', 300),
     details: text(input.details, 'Details', 5000, false),
     receivedOn,
     limits,
@@ -396,32 +405,47 @@ export function closeCase(d: Desk, ref: string, outcomeInput: string | undefined
         );
       }
     }
-    if (outcome !== 'withdrawn' && !lastAnswer(d.db, c.id)) {
+    const answeredOn = finalAnswer(d.db, c);
+    if (outcome !== 'withdrawn' && answeredOn === null) {
       throw new UserError(
-        'No message to the requester is recorded. The requester must be told the result: record what you sent, then close the case.',
+        c.reopened_after
+          ? 'No final answer is recorded since this case was reopened. Record the message that told the requester the result, then close the case.'
+          : 'No final answer to the requester is recorded. A confirmation of receipt does not count. Record the message that told them the result, then close the case.',
       );
     }
     const closedOn = today(d);
     run(
       d.db,
-      "UPDATE cases SET state = 'closed', outcome = ?, closed_on = ?, closing_note = ? WHERE id = ?",
+      "UPDATE cases SET state = 'closed', outcome = ?, closed_on = ?, answered_on = ?, closing_note = ? WHERE id = ?",
       outcome,
       closedOn,
+      answeredOn,
       closingNote,
       c.id,
     );
+    const due = answerDueOn(c, outcome);
+    // “Recorded”, because the program knows what staff entered and not what was really sent.
     log(d, 'case.closed', ref, {
       from: c.state,
       outcome,
       closed_on: closedOn,
-      due_on: dueOn(c),
-      closed_by_due: closedOn <= dueOn(c),
+      due_on: due,
+      recorded_answer_sent_on: answeredOn,
+      recorded_answer_by_due: answeredOn === null ? null : answeredOn <= due,
     });
   });
 }
 
-const lastAnswer = (db: Db, caseId: number) =>
-  one(db, 'SELECT 1 FROM responses WHERE case_id = ? LIMIT 1', caseId);
+/** Day of the latest final answer that belongs to this round of the case, or null. */
+const finalAnswer = (db: Db, c: Case) =>
+  one<{ day: string | null }>(
+    db,
+    `SELECT max(sent_on) AS day FROM responses
+     WHERE case_id = ? AND kind = 'answer' AND id > ? AND sent_on >= ?`,
+    c.id,
+    c.reopened_after,
+    c.received_on,
+  )!.day;
 
 export function reopenCase(d: Desk, ref: string): void {
   tx(d.db, () => {
@@ -437,7 +461,9 @@ export function reopenCase(d: Desk, ref: string): void {
     const to: State = c.identity ? 'in_progress' : 'verifying';
     run(
       d.db,
-      'UPDATE cases SET state = ?, outcome = NULL, closed_on = NULL WHERE id = ?',
+      `UPDATE cases SET state = ?, outcome = NULL, closed_on = NULL, answered_on = NULL,
+         reopened_after = (SELECT coalesce(max(id), 0) FROM responses WHERE case_id = cases.id)
+       WHERE id = ?`,
       to,
       c.id,
     );
@@ -445,26 +471,29 @@ export function reopenCase(d: Desk, ref: string): void {
   });
 }
 
-export function extendDeadline(
-  d: Desk,
-  ref: string,
-  reasonInput: string | undefined,
-  notifiedOn: string | undefined,
-): void {
+/** The date comes from the recorded notice, so the log never rests on a date without a message. */
+export function extendDeadline(d: Desk, ref: string, reasonInput: string | undefined): void {
   const reason = text(reasonInput, 'Reason', 1000);
-  const notified = pastDate(d, notifiedOn, 'Date the requester was told');
   tx(d.db, () => {
     const c = openCase(d, ref);
     if (c.extended) throw new UserError('This deadline was already extended once.', 409);
     if (c.extended_due_on <= c.first_due_on) {
       throw new UserError('Extensions are switched off in the settings that applied to this case.');
     }
-    if (notified < c.received_on) {
-      throw new UserError('The requester cannot have been told before the request was received.');
+    const { day: notified } = one<{ day: string | null }>(
+      d.db,
+      "SELECT min(sent_on) AS day FROM responses WHERE case_id = ? AND kind = 'extension' AND sent_on >= ?",
+      c.id,
+      c.received_on,
+    )!;
+    if (notified === null) {
+      throw new UserError(
+        'No extension notice is recorded. Tell the requester about the extension and the reason, record that message, then extend the deadline.',
+      );
     }
     if (notified > c.first_due_on) {
       throw new UserError(
-        `The requester had to be told by ${c.first_due_on}. After that date the deadline cannot be extended.`,
+        `The requester had to be told by ${c.first_due_on}, but the recorded notice was sent on ${notified}. The deadline cannot be extended.`,
       );
     }
     run(
@@ -477,7 +506,7 @@ export function extendDeadline(
     log(d, 'case.extended', ref, {
       from: c.first_due_on,
       to: c.extended_due_on,
-      notified_on: notified,
+      recorded_notice_sent_on: notified,
     });
   });
 }
@@ -517,7 +546,7 @@ export function setTask(
   noteInput: string | undefined,
 ): void {
   const status = choice(TASK_STATUS, statusInput, 'Choose a status for the task.');
-  const note = text(noteInput, 'Task note', 1000, false);
+  const note = line(noteInput, 'Task note', 1000, false);
   tx(d.db, () => {
     const c = openCase(d, ref);
     const task = one<Task>(d.db, 'SELECT * FROM tasks WHERE id = ? AND case_id = ?', taskId, c.id);
@@ -567,9 +596,10 @@ export const listResponses = (db: Db, caseId: number) =>
 export function recordResponse(
   d: Desk,
   ref: string,
-  input: { subject?: string; body?: string; sentOn?: string },
+  input: { kind?: string; subject?: string; body?: string; sentOn?: string },
 ): void {
-  const subject = text(input.subject, 'Subject', 200);
+  const kind = choice(KINDS, input.kind, 'Choose what kind of message this is.');
+  const subject = line(input.subject, 'Subject', 200);
   const body = text(input.body, 'Message', 20_000);
   const sentOn = pastDate(d, input.sentOn, 'Date sent');
   const blank = /\{\{\w+\}\}/.exec(body + subject);
@@ -581,15 +611,16 @@ export function recordResponse(
     }
     run(
       d.db,
-      'INSERT INTO responses (case_id, author, at, sent_on, subject, body) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO responses (case_id, author, at, sent_on, kind, subject, body) VALUES (?, ?, ?, ?, ?, ?, ?)',
       c.id,
       d.actor,
       d.now.toISOString(),
       sentOn,
+      kind,
       subject,
       body,
     );
-    log(d, 'response.recorded', ref, { sent_on: sentOn });
+    log(d, 'response.recorded', ref, { kind, sent_on: sentOn });
   });
 }
 
@@ -609,8 +640,8 @@ export function saveSystem(
   id: number | null,
   input: { name?: string; owner?: string; instructions?: string; active?: string },
 ): void {
-  const name = text(input.name, 'System name', 100);
-  const owner = text(input.owner, 'Contact person or team', 100);
+  const name = line(input.name, 'System name', 100);
+  const owner = line(input.owner, 'Contact person or team', 100);
   const instructions = text(input.instructions, 'Instructions', 1000);
   const active = id === null || input.active === '1' ? 1 : 0;
   tx(d.db, () => {
@@ -646,6 +677,7 @@ export function saveSystem(
 
 export interface Template {
   id: number;
+  kind: Kind;
   name: string;
   subject: string;
   body: string;
@@ -657,10 +689,11 @@ export const listTemplates = (db: Db) =>
 export function saveTemplate(
   d: Desk,
   id: number | null,
-  input: { name?: string; subject?: string; body?: string },
+  input: { name?: string; kind?: string; subject?: string; body?: string },
 ): void {
-  const name = text(input.name, 'Template name', 100);
-  const subject = text(input.subject, 'Subject', 200);
+  const kind = choice(KINDS, input.kind, 'Choose what kind of message this template is for.');
+  const name = line(input.name, 'Template name', 100);
+  const subject = line(input.subject, 'Subject', 200);
   const body = text(input.body, 'Text', 10_000);
   const unknown = [...`${subject}\n${body}`.matchAll(/\{\{(\w+)\}\}/g)].find(
     ([, key]) => !(PLACEHOLDERS as readonly string[]).includes(key!),
@@ -675,16 +708,18 @@ export function saveTemplate(
     if (id === null) {
       run(
         d.db,
-        'INSERT INTO templates (name, subject, body) VALUES (?, ?, ?)',
+        'INSERT INTO templates (name, kind, subject, body) VALUES (?, ?, ?, ?)',
         name,
+        kind,
         subject,
         body,
       );
     } else {
       const { changes } = run(
         d.db,
-        'UPDATE templates SET name = ?, subject = ?, body = ? WHERE id = ?',
+        'UPDATE templates SET name = ?, kind = ?, subject = ?, body = ? WHERE id = ?',
         name,
+        kind,
         subject,
         body,
         id,
@@ -709,7 +744,7 @@ export const PLACEHOLDERS = [
 /** One pass, so a requester called “{{due}}” is printed as typed and not expanded. */
 export function fillTemplate(db: Db, c: Case, source: string): string {
   const values: Record<(typeof PLACEHOLDERS)[number], string> = {
-    name: c.requester ?? '',
+    name: oneLine(c.requester ?? ''),
     ref: c.ref,
     type: TYPES[c.type].replace(/\bmy\b/g, 'your').toLowerCase(),
     received: humanDate(c.received_on),
@@ -738,9 +773,17 @@ export function purgeable(d: Desk): Purgeable[] {
   ).filter((c) => addMonths(c.closed_on, retentionMonths) <= today(d));
 }
 
+/** 11 CCR 7101(a): records of CCPA requests and responses are kept for at least 24 months. */
+export const retentionTooShort = (db: Db, settings: Settings) =>
+  settings.retentionMonths < 24 &&
+  one(db, "SELECT 1 FROM cases WHERE regulation = 'ccpa' LIMIT 1") !== undefined;
+
+export const purgeUnfinished = (db: Db) =>
+  one(db, "SELECT 1 FROM settings WHERE key = 'purgeUnfinished'") !== undefined;
+
 /** Erases who asked and everything typed about them. Keeps what was asked, when, and the result. */
 export function purge(d: Desk): string[] {
-  return tx(d.db, () => {
+  const refs = tx(d.db, () => {
     const due = purgeable(d);
     for (const c of due) {
       for (const table of ['tasks', 'notes', 'responses']) {
@@ -755,6 +798,29 @@ export function purge(d: Desk): string[] {
       );
       log(d, 'case.purged', c.ref, { closed_on: c.closed_on });
     }
+    if (due.length) {
+      run(d.db, "INSERT OR REPLACE INTO settings (key, value) VALUES ('purgeUnfinished', '1')");
+    }
     return due.map((c) => c.ref);
   });
+  finishPurge(d.db);
+  return refs;
+}
+
+/**
+ * SQLite leaves copies of rows in unused parts of live pages, which secure_delete does not reach.
+ * VACUUM writes the whole file anew. It cannot run inside the transaction, so a mark in the
+ * database makes sure that an interrupted one is repeated by the next purge or start.
+ */
+export function finishPurge(db: Db): void {
+  if (!purgeUnfinished(db)) return;
+  try {
+    db.exec('VACUUM');
+  } catch (error) {
+    throw new UserError(
+      `The personal data was removed from the desk, but the database file could not be rewritten and may still contain traces (${(error as Error).message}). Check that the disk has room and that no other program has the file open, then run the purge again.`,
+      500,
+    );
+  }
+  run(db, "DELETE FROM settings WHERE key = 'purgeUnfinished'");
 }

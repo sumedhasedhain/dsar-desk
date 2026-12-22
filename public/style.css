@@ -597,6 +597,9 @@ th .sub {
   width: fit-content;
   max-width: 100%;
 }
+.log td:last-child {
+  min-width: 9rem;
+}
 .log a {
   white-space: nowrap;
 }

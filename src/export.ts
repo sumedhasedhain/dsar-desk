@@ -3,6 +3,7 @@ import {
   dueOn,
   getCase,
   IDENTITY,
+  KINDS,
   listNotes,
   listResponses,
   listTasks,
@@ -14,6 +15,7 @@ import {
   type Desk,
 } from './cases.ts';
 import { tx } from './db.ts';
+import { oneLine } from './text.ts';
 import { zip } from './zip.ts';
 
 /** The case file: everything recorded, for a regulator or for the archive. Not for the requester. */
@@ -22,13 +24,13 @@ export function collect(d: Desk, ref: string, format: 'json' | 'zip') {
     const c = getCase(d.db, ref);
     append(d.db, d.now, d.actor, 'case.exported', ref, { format });
     const chain = verify(d.db);
-    const internal = ['id', 'case_id', 'system_id', 'assignee_id'];
+    const internal = ['id', 'case_id', 'system_id', 'assignee_id', 'reopened_after'];
     const plain = <T extends object>(rows: T[]) =>
       rows.map((row) =>
         Object.fromEntries(Object.entries(row).filter(([key]) => !internal.includes(key))),
       );
     return {
-      format: 'dsar-desk case export 1',
+      format: 'dsar-desk case export 1', // Raise the number when a field changes its meaning.,
       exported_at: d.now.toISOString(),
       exported_by: d.actor,
       case: { ...plain([c])[0], extended: c.extended === 1, due_on: dueOn(c) },
@@ -73,6 +75,7 @@ function summary(d: Desk, data: CaseExport, ref: string): string {
     `Due:            ${dueOn(c)}${c.extended ? ` (extended from ${c.first_due_on})` : ''}`,
     `Identity:       ${c.identity ? IDENTITY[c.identity] : 'Not confirmed'}`,
     `State:          ${STATES[c.state]}`,
+    `Answer sent:    ${c.answered_on ?? 'None recorded'}`,
     `Outcome:        ${c.outcome ? `${OUTCOMES[c.outcome]}, ${c.closed_on}` : '-'}`,
     '',
     'Systems checked',
@@ -81,7 +84,7 @@ function summary(d: Desk, data: CaseExport, ref: string): string {
     ),
     '',
     'Messages sent',
-    ...listResponses(d.db, c.id).map((r) => `- ${r.sent_on}: ${r.subject}`),
+    ...listResponses(d.db, c.id).map((r) => `- ${r.sent_on}: ${r.subject} [${KINDS[r.kind]}]`),
     '',
     'Audit log of this case',
     ...data.audit.map((a) => `${a.seq} ${a.at} ${a.actor} ${a.action} ${a.detail}`),
@@ -93,5 +96,6 @@ function summary(d: Desk, data: CaseExport, ref: string): string {
     'Check it later with: npm run verify -- --anchor <audit head>',
     '',
   ];
-  return lines.join('\n');
+  // Names, contacts, notes and subjects were typed by people. None may start a line of its own.
+  return lines.map(oneLine).join('\n');
 }
