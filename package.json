@@ -1,0 +1,36 @@
+{
+  "name": "dsar-desk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted desk for data-access and deletion requests, with deadlines and an evidence trail.",
+  "license": "MIT",
+  "author": "Sumedha Sedhain",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/cli.ts serve",
+    "demo": "node --disable-warning=ExperimentalWarning src/cli.ts demo",
+    "verify": "node --disable-warning=ExperimentalWarning src/cli.ts verify",
+    "purge": "node --disable-warning=ExperimentalWarning src/cli.ts purge",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "typecheck": "tsc",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=2 \"tests/*.test.ts\"",
+    "test:e2e": "playwright test --grep-invert @screenshots",
+    "screenshots": "playwright test --grep @screenshots",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.19.5",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript": "6.0",
+    "typescript-eslint": "^8.77.0"
+  }
+}
