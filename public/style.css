@@ -145,7 +145,7 @@ main {
   max-width: 38rem;
 }
 .narrow > * + *,
-form > * + *,
+form > * + *:not(input[type='hidden'] + *),
 section > * + *,
 details > * + *,
 .verdict > * + * {
@@ -175,7 +175,7 @@ details > * + *,
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.done,
+.flash,
 .alert,
 .notice,
 .verdict {
@@ -212,11 +212,18 @@ textarea {
   padding: 0.5rem 0.625rem;
   min-height: 2.75rem;
 }
+.field > label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
 .field .hint {
   margin-bottom: 0.25rem;
 }
 textarea {
   resize: vertical;
+}
+legend {
+  padding: 0;
 }
 fieldset {
   border: 0;
@@ -416,6 +423,7 @@ th .sub {
 .rail line {
   stroke: var(--rule-strong);
   stroke-width: 1;
+  vector-effect: non-scaling-stroke;
 }
 .rail .run {
   stroke: var(--green);
@@ -464,6 +472,9 @@ th .sub {
 }
 .clock .rail {
   max-width: 44rem;
+}
+.clock .rail .now {
+  r: 2px;
 }
 .dates {
   display: flex;
@@ -530,7 +541,6 @@ th .sub {
 .tasks li.no_data {
   border-left-color: var(--green);
   background: #eaf4ee;
-  margin-bottom: 0;
 }
 .tasks h3 {
   display: flex;
@@ -586,6 +596,9 @@ th .sub {
   padding: 0.75rem 1rem;
   width: fit-content;
   max-width: 100%;
+}
+.log a {
+  white-space: nowrap;
 }
 .hash {
   overflow-wrap: anywhere;

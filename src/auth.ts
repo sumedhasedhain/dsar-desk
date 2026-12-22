@@ -76,8 +76,8 @@ export async function login(
     'SELECT * FROM users WHERE name = ?',
     name,
   );
-  decoy ??= hashPassword(randomBytes(16).toString('hex'), scryptN);
-  const matches = await checkPassword(password, user?.password_hash ?? (await decoy));
+  const fallback = await (decoy ??= hashPassword(randomBytes(16).toString('hex'), scryptN));
+  const matches = await checkPassword(password, user?.password_hash ?? fallback);
   if (!user || !matches || user.active !== 1) {
     // The typed name is not logged: people type passwords into the wrong field.
     tx(db, () => append(db, now, user?.name ?? 'unknown', 'login.failed'));

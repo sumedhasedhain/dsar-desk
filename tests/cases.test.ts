@@ -308,11 +308,12 @@ test('an export carries the whole case and a head that verifies later', () => {
   assert.equal(data.tasks.length, 2);
   assert.equal(data.notes[0].body, 'A note');
   assert.equal(data.audit.at(-1).action, 'case.exported');
+  assert.equal(data.audit_problem, null);
   cases.addNote(d, ref, 'Another');
   assert.ok(verify(db, data.audit_head).ok);
   run(db, 'DROP TRIGGER audit_no_update');
   run(db, "UPDATE audit SET actor = 'x' WHERE seq = 1");
-  refuses(() => exportJson(d, ref), /failed verification/);
+  assert.match(JSON.parse(exportJson(d, ref)).audit_problem, /Entry 1 was changed/);
 });
 
 test('the demo data is accepted by every rule', async () => {

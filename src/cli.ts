@@ -75,6 +75,8 @@ async function main(): Promise<void> {
     allowPositionals: true,
     options: { anchor: { type: 'string' }, 'dry-run': { type: 'boolean' } },
   });
+  // The database and its journal hold personal data: readable by this account only (not on Windows).
+  process.umask(0o077);
   switch (positionals[0]) {
     case 'serve': {
       mkdirSync(dirname(file), { recursive: true });

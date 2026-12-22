@@ -132,7 +132,7 @@ export function layout(
   }
 </header>
 <main id="main" tabindex="-1">
-${o.done && html`<p class="done" role="status">${o.done}</p>`}
+${o.done && html`<p class="flash" role="status">${o.done}</p>`}
 ${body}
 </main>
 </body>

@@ -77,16 +77,19 @@ const DONE: Record<string, string> = {
   password: 'Password changed. Sign in again.',
 };
 
-const page = (c: Context, title: string, body: Markup, status = 200): Reply => ({
-  status,
-  headers: { 'content-type': 'text/html; charset=utf-8' },
-  body: views.layout(title, body, {
-    organisation: c.organisation,
-    ...(c.viewer.role !== 'public' && { viewer: c.viewer }),
-    path: c.path,
-    done: DONE[c.query.get('done') ?? ''],
-  }),
-});
+const page = (c: Context, title: string, body: Markup, status = 200): Reply => {
+  const done = c.query.get('done') ?? '';
+  return {
+    status,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+    body: views.layout(title, body, {
+      organisation: c.organisation,
+      ...(c.viewer.role !== 'public' && { viewer: c.viewer }),
+      path: c.path,
+      done: Object.hasOwn(DONE, done) ? DONE[done] : undefined,
+    }),
+  };
+};
 
 const redirect = (to: string, headers: Record<string, string> = {}): Reply => ({
   status: 303,
@@ -652,6 +655,9 @@ export function createApp(options: AppOptions) {
   }));
 
   async function handle(req: IncomingMessage): Promise<Reply> {
+    if (!URL.canParse(req.url ?? '/', 'http://localhost')) {
+      throw new HttpError(400, 'That address is not valid.');
+    }
     const url = new URL(req.url ?? '/', 'http://localhost');
     const now = clockNow();
     const token = readCookie(req, cookieName);

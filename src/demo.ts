@@ -92,7 +92,13 @@ export async function seedDemo(db: Db, now: Date, password?: string): Promise<st
   open(64, 'gdpr', 'access', 'Imogen Vale', 'Customer since 2021.', (ref) => {
     at(63, 'ash', (d) => cases.assign(d, ref(), ash));
     at(62.9, 'ash', (d) => cases.startWork(d, ref(), 'records_matched'));
-    at(50, 'ash', (d) => finish(d, ref(), ['Exported to CSV.', '', '4 bookings, exported.']));
+    at(50, 'ash', (d) =>
+      finish(d, ref(), [
+        'Subscription record exported.',
+        'Exported to CSV.',
+        '4 bookings, exported.',
+      ]),
+    );
     at(48, 'ash', (d) => {
       send(d, ref(), 'Request completed');
       cases.closeCase(d, ref(), 'fulfilled', 'Copy sent by secure link.');
@@ -105,7 +111,7 @@ export async function seedDemo(db: Db, now: Date, password?: string): Promise<st
   open(27, 'gdpr', 'access', 'Tobias Renn', 'Workshop visits from 2019 to today.', (ref) => {
     at(26, 'ash', (d) => cases.assign(d, ref(), ash));
     at(25.9, 'ash', (d) => cases.startWork(d, ref(), 'document_checked'));
-    at(20, 'ash', (d) => finish(d, ref(), ['No account found, 2 guest orders exported.']));
+    at(20, 'ash', (d) => finish(d, ref(), ['', '2 guest orders exported.']));
     at(12, 'ash', (d) => {
       send(d, ref(), 'Extend the deadline');
       cases.extendDeadline(d, ref(), 'Paper archive has to be searched by hand.', cases.today(d));
@@ -120,7 +126,7 @@ export async function seedDemo(db: Db, now: Date, password?: string): Promise<st
       cases.assign(d, ref(), ash);
     });
     at(7, 'ash', (d) => cases.startWork(d, ref(), 'records_matched'));
-    at(3, 'ash', (d) => finish(d, ref(), ['Account anonymised, invoice kept.', '']));
+    at(3, 'ash', (d) => finish(d, ref(), ['', 'Account anonymised, invoice kept.']));
     at(2.9, 'ash', (d) =>
       cases.addNote(
         d,

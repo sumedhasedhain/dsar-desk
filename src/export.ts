@@ -13,21 +13,15 @@ import {
   TYPES,
   type Desk,
 } from './cases.ts';
-import { tx, UserError } from './db.ts';
+import { tx } from './db.ts';
 import { zip } from './zip.ts';
 
 /** The case file: everything recorded, for a regulator or for the archive. Not for the requester. */
 export function collect(d: Desk, ref: string, format: 'json' | 'zip') {
   return tx(d.db, () => {
     const c = getCase(d.db, ref);
-    const chain = verify(d.db);
-    if (!chain.ok) {
-      throw new UserError(
-        `The audit log failed verification, so this export would prove nothing. ${chain.problem}`,
-        500,
-      );
-    }
     append(d.db, d.now, d.actor, 'case.exported', ref, { format });
+    const chain = verify(d.db);
     const internal = ['id', 'case_id', 'system_id', 'assignee_id'];
     const plain = <T extends object>(rows: T[]) =>
       rows.map((row) =>
@@ -42,7 +36,9 @@ export function collect(d: Desk, ref: string, format: 'json' | 'zip') {
       notes: plain(listNotes(d.db, c.id)),
       responses: plain(listResponses(d.db, c.id)),
       audit: entriesFor(d.db, ref),
-      audit_head: verify(d.db).head,
+      audit_head: chain.head,
+      // A broken chain does not block the export: the file says so instead.
+      audit_problem: chain.problem,
     };
   });
 }
@@ -90,6 +86,9 @@ function summary(d: Desk, data: CaseExport, ref: string): string {
     'Audit log of this case',
     ...data.audit.map((a) => `${a.seq} ${a.at} ${a.actor} ${a.action} ${a.detail}`),
     '',
+    data.audit_problem
+      ? `THE AUDIT LOG FAILED VERIFICATION: ${data.audit_problem}`
+      : 'Audit log verified.',
     `Audit head at export: ${data.audit_head}`,
     'Check it later with: npm run verify -- --anchor <audit head>',
     '',

@@ -188,6 +188,12 @@ test('a request with an unknown path or method gets 404 or 405', async () => {
   assert.equal((await get('/nothing')).status, 404);
   assert.equal((await get('/cases/../../etc/passwd')).status, 404);
   assert.equal((await get('/logout')).status, 405);
+  const { port } = new URL(base);
+  const odd = await new Promise<number>((done) =>
+    request({ host: '127.0.0.1', port, path: '//' }, (res) => done(res.resume().statusCode!)).end(),
+  );
+  assert.equal(odd, 400);
+  assert.doesNotMatch(await (await get('/login?done=constructor')).text(), /role="status"/);
   assert.equal((await fetch(`${base}/cases`, { method: 'DELETE' })).status, 405);
   assert.equal((await fetch(`${base}/`, { method: 'HEAD' })).status, 200);
 });
@@ -315,12 +321,13 @@ test('changing the own password needs the current one', async () => {
 
 test('forms from other sites are refused, also where there is no session', async () => {
   const { db, post } = await start();
-  for (const headers of <Form[]>[
+  const foreign: Form[] = [
     { origin: 'https://evil.example' },
     { origin: 'null' },
     { 'sec-fetch-site': 'cross-site' },
     { 'sec-fetch-site': 'same-site' },
-  ]) {
+  ];
+  for (const headers of foreign) {
     assert.equal((await post('/request', REQUEST, '', headers)).status, 403);
     assert.equal(
       (await post('/login', { name: 'admin1', password: PASSWORD }, '', headers)).status,
